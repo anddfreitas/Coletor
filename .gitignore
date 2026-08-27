@@ -1,0 +1,28 @@
+# Ambiente
+.env
+*.env
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Dados e cache do soccerdata
+.soccerdata/
+*.parquet
+*.csv
+
+# Logs
+*.log
