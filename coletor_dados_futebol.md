@@ -117,7 +117,15 @@ Thumbs.db
 SUPABASE_URL=sua_url_aqui
 SUPABASE_KEY=sua_chave_aqui
 API_FOOTBALL_KEY=sua_chave_aqui
+
+# Identifica de quem e a cota diaria da API-Football no banco compartilhado.
+# "compartilhada" = os dois devs usam a MESMA chave da API-Football.
+# Se cada um tem a SUA chave, ponha um valor proprio (ex.: anderson).
+COLETA_ORIGEM=compartilhada
 ```
+
+SUPABASE_KEY deve ser a chave **secret** (`sb_secret_...`) ou a legada `service_role`.
+A chave publishable respeita RLS e faria todo INSERT falhar.
 
 #### README.md
 ```markdown
@@ -178,7 +186,7 @@ python main.py
 
 #### requirements.txt
 ```
-supabase==2.7.4
+supabase==2.31.0
 httpx==0.27.2
 soccerdata==1.9.1
 pandas==2.3.3

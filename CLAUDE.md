@@ -54,15 +54,39 @@ Estágio: 1 — Configuração e banco de dados — concluído (schema v2), agua
 
 ## Ambiente local
 venv/ criado com Python 3.14.6 e requirements.txt instalado (tudo em wheel).
-Verificado: supabase 2.7.4, httpx 0.27.2, pandas 2.3.3, soccerdata 1.9.1, PyQt6 6.7.1 e
+Verificado: supabase 2.31.0, httpx 0.27.2, pandas 2.3.3, soccerdata 1.9.1, PyQt6 6.7.1 e
 python-dotenv 1.0.1 importam; QApplication instancia (testada offscreen).
 Interpretador: venv/Scripts/python.exe
+
+## Estado do banco — VALIDADO CONTRA O SUPABASE REAL
+schema.sql v2 executado no Supabase. RLS habilitado em todas as tabelas.
+SUPABASE_KEY no .env deve ser a chave **secret** (sb_secret_...) ou a legada
+service_role — as duas ignoram RLS. A chave publishable NÃO serve: respeita RLS e,
+sem políticas, faz todo INSERT falhar e todo SELECT voltar vazio SEM erro
+(falha silenciosa, difícil de diagnosticar depois).
+
+Validação executada e aprovada (ver "Verificações feitas" abaixo):
+- Leitura: 9 tabelas + 2 views + colunas do v2, todas HTTP 200
+- Escrita: 30 checks cobrindo todos os upsert, inclusive o caminho de conflito
+- Limpeza confirmada: as 9 tabelas voltaram a 0 linhas; contador real de cota intocado
 
 ## Próximo passo
 Iniciar Estágio 2 — implementar collector/api_football.py e collector/fbref.py.
 Antes do fbref.py, resolver as pendências 3 a 6 (ligas brasileiras, xGA, temporada, browser).
 
+## Verificações feitas (não repetir do zero)
+Scripts no scratchpad da sessão; recriáveis se necessário:
+- suíte com cliente Supabase falso: 75 checks (contrato, on_conflict, filtros, ordenação)
+- schema.sql parseado com sqlglot no dialeto postgres: 13 statements
+- teste de escrita no banco real: 30 checks + limpeza verificada
+Os três passaram na íntegra com supabase 2.31.0.
+
 ## Decisões tomadas
+- [Estágio 1] supabase pin subiu de 2.7.4 para 2.31.0. A 2.7.4 valida a chave contra uma
+  regex de JWT (client.py:61) e rejeita LOCALMENTE as chaves novas sb_publishable_/sb_secret_,
+  com a mensagem enganosa "Invalid API key" — nunca chega a falar com o servidor.
+  A 2.31.0 removeu essa validação. As assinaturas que o projeto usa
+  (upsert com on_conflict/ignore_duplicates, order com desc) são idênticas entre as duas
 - [Estágio 1] config.py define API_FOOTBALL_TIMEOUT = 10 como constante nomeada. A spec
   exige "timeout de 10s em todas as chamadas HTTP" mas não listava a constante; ficou em
   config.py em vez de literal espalhado pelo api_football.py
