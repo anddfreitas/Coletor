@@ -28,6 +28,8 @@ Após o commit do Estágio 0 e criação da branch feature/implementacao:
 Iniciar Estágio 1 — implementar config.py e database/supabase_client.py
 
 ## Decisões tomadas
+- Ambiente local roda Python 3.14.6 (único instalado); pins de pandas e soccerdata
+  ajustados para versões com wheel cp314 em vez de instalar um Python 3.11/3.12
 - Raiz do projeto é a pasta v1/ (não uma subpasta coletor/) — spec atualizada de acordo
 - Janela da UI: 1300 × 750px (a spec tinha 1100 × 680 e 1300 × 750 em pontos diferentes;
   adotado 1300 × 750, que é o que comporta o layout de 3 colunas + 2 LogPanels lado a lado)
@@ -38,7 +40,7 @@ Iniciar Estágio 1 — implementar config.py e database/supabase_client.py
 - FBref acionado por botão separado, log separado, worker separado
 
 ## Pendências e observações
-Quatro pontos abertos identificados na leitura da spec — resolver no estágio indicado:
+Pontos abertos identificados na leitura da spec — resolver no estágio indicado:
 
 1. [Estágio 3] Fase 0 do orchestrator gasta 1 requisição por fixture agendado.
    Com 95 req/dia e uma rodada de 10 jogos, são 10 requisições para o que caberia em 1
@@ -56,6 +58,15 @@ Quatro pontos abertos identificados na leitura da spec — resolver no estágio 
    E read_team_season_stats(stat_type="shooting") fornece xG, mas não xGA, que a tabela
    raw_fbref_xg exige. Verificar a API do soccerdata 1.7.0 antes de implementar.
 
-4. [Estágio 1] Ambiente local tem apenas Python 3.14.6 instalado (py -0).
-   pandas==2.2.2 e PyQt6==6.7.1 não têm wheels para cp314 — o pip install vai falhar.
-   Instalar um Python 3.11/3.12 para o venv, ou repactuar as versões do requirements.txt.
+4. [RESOLVIDO] requirements.txt não instalava. Duas causas, ambas corrigidas:
+   - soccerdata==1.7.0 não existe no PyPI (as versões pulam de 1.5.1 para 1.9.0) — pin
+     inválido em qualquer versão de Python. Corrigido para 1.9.1.
+   - pandas==2.2.2 não tem wheel cp314 (a primeira que tem é a 2.3.3), e o ambiente local
+     só tem Python 3.14.6. Corrigido para 2.3.3.
+   PyQt6==6.7.1 instala normalmente no 3.14 (wheel abi3) — mantido como estava.
+   O conjunto resolve inteiro em wheels no Python 3.14, sem compilação.
+
+5. [Estágio 2] O salto de soccerdata 1.7.0 → 1.9.1 amplia a pendência 3: além de xGA e
+   formato de temporada, a assinatura de read_team_season_stats() precisa ser conferida na
+   1.9.x. Essa versão também puxa seleniumbase/selenium — verificar se o FBref reader passa
+   a exigir um driver de browser instalado.
