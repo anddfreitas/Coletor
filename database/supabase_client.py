@@ -95,11 +95,18 @@ class SupabaseClient:
     # ------------------------------------------------------------------ #
 
     def get_cota_hoje(self) -> int:
-        """Requisições já usadas hoje. Retorna 0 se ainda não há linha para o dia."""
+        """Requisições já usadas hoje pela origem configurada.
+
+        Retorna 0 se ainda não há linha para o dia. A cota é contabilizada por
+        (data, origem): com chave compartilhada entre os dois desenvolvedores todos
+        usam a mesma origem e o contador é global; com uma chave por dev, cada um
+        define COLETA_ORIGEM no seu .env e tem o seu próprio contador.
+        """
         resp = (
             self.client.table("coleta_cota_diaria")
             .select("requisicoes_usadas")
             .eq("data", self._hoje())
+            .eq("origem", config.COLETA_ORIGEM)
             .limit(1)
             .execute()
         )
@@ -108,22 +115,71 @@ class SupabaseClient:
         return resp.data[0]["requisicoes_usadas"] or 0
 
     def incrementar_cota(self, quantidade: int = 1) -> int:
-        """Soma `quantidade` à cota de hoje e retorna o novo total.
+        """Soma `quantidade` à cota de hoje da origem configurada e retorna o novo total.
 
         Faz leitura seguida de escrita: com dois desenvolvedores coletando ao
-        mesmo tempo, incrementos simultâneos podem se perder. A reserva de
-        segurança (API_FOOTBALL_SAFE_LIMIT = 95 de 100) absorve esse desvio.
+        mesmo tempo sobre a MESMA origem, incrementos simultâneos podem se perder.
+        A reserva de segurança (API_FOOTBALL_SAFE_LIMIT = 95 de 100) absorve esse
+        desvio. Com uma origem por dev, a disputa deixa de existir.
         """
         novo_total = self.get_cota_hoje() + quantidade
         payload = {
             "data": self._hoje(),
+            "origem": config.COLETA_ORIGEM,
             "requisicoes_usadas": novo_total,
             "atualizado_em": self._agora(),
         }
         self.client.table("coleta_cota_diaria").upsert(
-            payload, on_conflict="data"
+            payload, on_conflict="data,origem"
         ).execute()
         return novo_total
+
+    # ------------------------------------------------------------------ #
+    # Dimensão de times — ponte entre as fontes
+    # ------------------------------------------------------------------ #
+
+    def upsert_time(self, time_api_id: int, nome: str) -> None:
+        """Registra o time canônico e o alias da própria API-Football.
+
+        Chamado ao gravar fixtures, onde id e nome vêm juntos de graça. É o que
+        popula dim_time sem nenhuma requisição extra à API.
+        """
+        self.client.table("dim_time").upsert(
+            {
+                "time_api_id": time_api_id,
+                "nome_canonico": nome,
+                "atualizado_em": self._agora(),
+            },
+            on_conflict="time_api_id",
+        ).execute()
+        self.upsert_time_alias(time_api_id, "api_football", nome)
+
+    def upsert_time_alias(self, time_api_id: int, fonte: str, alias: str) -> None:
+        """Associa um nome de uma fonte ao time canônico.
+
+        O par (fonte, alias) é único: um mesmo nome numa fonte nunca aponta para
+        dois times diferentes.
+        """
+        self.client.table("dim_time_alias").upsert(
+            {"time_api_id": time_api_id, "fonte": fonte, "alias": alias},
+            on_conflict="fonte,alias",
+        ).execute()
+
+    def get_time_api_id_por_alias(self, fonte: str, alias: str) -> int | None:
+        """Resolve o nome de uma fonte para o time_api_id canônico.
+
+        Retorna None se o alias ainda não foi mapeado — é o caso esperado para
+        times novos do FBref, e o coletor deve logar aviso em vez de adivinhar.
+        """
+        resp = (
+            self.client.table("dim_time_alias")
+            .select("time_api_id")
+            .eq("fonte", fonte)
+            .eq("alias", alias)
+            .limit(1)
+            .execute()
+        )
+        return resp.data[0]["time_api_id"] if resp.data else None
 
     # ------------------------------------------------------------------ #
     # Fixtures

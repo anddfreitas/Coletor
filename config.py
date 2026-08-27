@@ -26,6 +26,13 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY")
 
+# Identifica de quem é a cota diária na tabela coleta_cota_diaria.
+# O banco é compartilhado entre dois desenvolvedores. Com uma chave da
+# API-Football compartilhada, os dois deixam o default e o contador é global.
+# Com uma chave por dev, cada um põe um valor próprio no seu .env (ex.: "anderson")
+# e passa a ter as suas 100 req/dia contabilizadas em separado.
+COLETA_ORIGEM = os.getenv("COLETA_ORIGEM", "compartilhada")
+
 # API
 API_FOOTBALL_BASE_URL = "https://v3.football.api-sports.io"
 API_FOOTBALL_DAILY_LIMIT = 100

@@ -1,6 +1,18 @@
 -- Coletor de Dados — Futebol
 -- Execute este arquivo no SQL Editor do Supabase antes de rodar o coletor.
 -- Painel Supabase → SQL Editor → cole este conteúdo → Run
+--
+-- Modelagem (schema v2):
+--   liga_id é COLUNA, nunca nome de tabela. Uma tabela por liga custaria 40 tabelas
+--   e UNION de 10 para qualquer consulta cross-liga, sem ganho: o volume total
+--   (~19k fixtures) é resolvido por índice.
+--   Uma tabela por FONTE, não por liga: as tabelas raw_* são fiéis ao que cada API
+--   devolveu, sem reconciliação na ingestão. A ponte entre as fontes vive em
+--   dim_time_alias e nas views do final deste arquivo.
+
+-- =====================================================================
+-- Controle de coleta
+-- =====================================================================
 
 -- Checkpoint de coleta (uma linha por liga+temporada)
 CREATE TABLE IF NOT EXISTS coleta_checkpoint (
@@ -14,12 +26,44 @@ CREATE TABLE IF NOT EXISTS coleta_checkpoint (
 );
 
 -- Controle de cota diária da API-Football
+-- 'origem' identifica de quem é a cota. Com uma chave compartilhada entre os dois
+-- desenvolvedores, todos usam o default e o contador é global (comportamento
+-- original). Com uma chave por dev, cada um define COLETA_ORIGEM no seu .env e
+-- passa a ter as suas próprias 100 req/dia contabilizadas em separado.
 CREATE TABLE IF NOT EXISTS coleta_cota_diaria (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  data DATE NOT NULL UNIQUE,         -- dia da cota (DATE, não TIMESTAMP)
+  data DATE NOT NULL,                -- dia da cota (DATE, não TIMESTAMP)
+  origem TEXT NOT NULL DEFAULT 'compartilhada',
   requisicoes_usadas INT DEFAULT 0,
+  atualizado_em TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(data, origem)
+);
+
+-- =====================================================================
+-- Dimensão de times — ponte entre as fontes
+-- =====================================================================
+
+-- Time canônico. O time_api_id da API-Football é a chave do sistema.
+CREATE TABLE IF NOT EXISTS dim_time (
+  time_api_id INT PRIMARY KEY,
+  nome_canonico TEXT NOT NULL,
   atualizado_em TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Como cada fonte escreve o nome desse time.
+-- UNIQUE(fonte, alias) garante que um nome de uma fonte nunca aponte para dois times.
+CREATE TABLE IF NOT EXISTS dim_time_alias (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  time_api_id INT NOT NULL REFERENCES dim_time(time_api_id) ON DELETE CASCADE,
+  fonte TEXT NOT NULL,               -- 'api_football' | 'fbref' | futuras fontes
+  alias TEXT NOT NULL,               -- nome exatamente como a fonte escreve
+  criado_em TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(fonte, alias)
+);
+
+-- =====================================================================
+-- Camada raw — API-Football
+-- =====================================================================
 
 -- Dados brutos da API-Football
 CREATE TABLE IF NOT EXISTS raw_api_football_fixtures (
@@ -92,7 +136,13 @@ CREATE TABLE IF NOT EXISTS raw_api_football_standings (
   UNIQUE(liga_id, temporada, time_api_id)
 );
 
+-- =====================================================================
+-- Camada raw — FBref
+-- =====================================================================
+
 -- Dados brutos do FBref (xG agregado por time/temporada)
+-- Guarda o nome exatamente como o FBref escreve. A ligação com o time_api_id
+-- NÃO é feita aqui: é resolvida por dim_time_alias na view vw_fbref_xg_conciliado.
 CREATE TABLE IF NOT EXISTS raw_fbref_xg (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   liga_id INT NOT NULL,              -- liga_id correspondente ao mapa FBREF_LIGA_MAP
@@ -106,3 +156,35 @@ CREATE TABLE IF NOT EXISTS raw_fbref_xg (
   coletado_em TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE(liga_id, temporada, time_nome)
 );
+
+-- =====================================================================
+-- Índices
+-- =====================================================================
+-- As constraints UNIQUE acima já criam índice implícito e cobrem a maioria das
+-- consultas do SupabaseClient. Só estes dois caminhos ficavam descobertos:
+
+-- get_data_mais_recente / get_data_mais_antiga
+CREATE INDEX IF NOT EXISTS idx_fixtures_liga_temporada_data
+  ON raw_api_football_fixtures (liga_id, temporada, data_jogo);
+
+-- get_fixture_ids_by_status (Fase 0 do orchestrator)
+CREATE INDEX IF NOT EXISTS idx_fixtures_status
+  ON raw_api_football_fixtures (status, liga_id, temporada);
+
+-- =====================================================================
+-- Views de conciliação
+-- =====================================================================
+
+-- xG do FBref já resolvido para o id canônico.
+-- time_api_id vem NULL enquanto o alias não estiver cadastrado.
+CREATE OR REPLACE VIEW vw_fbref_xg_conciliado AS
+SELECT x.*, a.time_api_id
+FROM raw_fbref_xg x
+LEFT JOIN dim_time_alias a ON a.fonte = 'fbref' AND a.alias = x.time_nome;
+
+-- O que ainda falta mapear. Alimenta o preenchimento manual de dim_time_alias.
+CREATE OR REPLACE VIEW vw_fbref_times_sem_mapeamento AS
+SELECT DISTINCT x.liga_id, x.temporada, x.time_nome
+FROM raw_fbref_xg x
+LEFT JOIN dim_time_alias a ON a.fonte = 'fbref' AND a.alias = x.time_nome
+WHERE a.time_api_id IS NULL;

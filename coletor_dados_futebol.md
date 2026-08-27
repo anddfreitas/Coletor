@@ -187,8 +187,9 @@ python-dotenv==1.0.1
 ```
 
 #### schema.sql
-Gerar o arquivo completo com todo o DDL definido na seção
-"Módulo: database/supabase_client.py" deste documento.
+Arquivo com todo o DDL do banco. É a FONTE DA VERDADE do schema — o DDL não é
+duplicado neste documento; a seção "Módulo: database/supabase_client.py" traz apenas
+o resumo das tabelas e os princípios de modelagem.
 Incluir comentário no topo:
 ```sql
 -- Coletor de Dados — Futebol
@@ -673,114 +674,49 @@ LOG_MAX_LINES = 1000              # Máximo de linhas no painel de log antes de 
 ### Responsabilidade
 Única interface com o Supabase. Nenhum outro módulo importa o SDK diretamente.
 
-### Schema SQL — gerar arquivo schema.sql separado
+### Schema SQL — schema.sql é a fonte da verdade
 
-```sql
--- Checkpoint de coleta (uma linha por liga+temporada)
-CREATE TABLE IF NOT EXISTS coleta_checkpoint (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  liga_id INT NOT NULL,
-  temporada INT NOT NULL,
-  data_mais_recente TIMESTAMPTZ,     -- timestamp do jogo mais recente no banco
-  data_mais_antiga TIMESTAMPTZ,      -- até onde já foi retroativamente
-  ultima_coleta_em TIMESTAMPTZ,      -- quando foi executada a última coleta
-  UNIQUE(liga_id, temporada)
-);
+O DDL completo vive em `schema.sql`, na raiz do projeto. Ele NÃO é duplicado aqui:
+manter duas cópias garantiria divergência. Consulte o arquivo para tipos, defaults
+e constraints exatos.
 
--- Controle de cota diária da API-Football
-CREATE TABLE IF NOT EXISTS coleta_cota_diaria (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  data DATE NOT NULL UNIQUE,         -- dia da cota (DATE, não TIMESTAMP)
-  requisicoes_usadas INT DEFAULT 0,
-  atualizado_em TIMESTAMPTZ DEFAULT NOW()
-);
+Estrutura (schema v2):
 
--- Dados brutos da API-Football
-CREATE TABLE IF NOT EXISTS raw_api_football_fixtures (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  api_fixture_id INT NOT NULL UNIQUE,
-  liga_id INT NOT NULL,
-  temporada INT NOT NULL,
-  rodada TEXT,
-  data_jogo TIMESTAMPTZ NOT NULL,
-  status TEXT NOT NULL,              -- 'finalizado' | 'agendado' | 'adiado' | 'cancelado'
-  time_casa_api_id INT NOT NULL,
-  time_casa_nome TEXT NOT NULL,
-  time_fora_api_id INT NOT NULL,
-  time_fora_nome TEXT NOT NULL,
-  gols_casa INT,                     -- NULL se não finalizado
-  gols_fora INT,                     -- NULL se não finalizado
-  coletado_em TIMESTAMPTZ DEFAULT NOW()
-);
+| Tabela | Grão | Chave de conflito |
+|---|---|---|
+| `coleta_checkpoint` | liga + temporada | `(liga_id, temporada)` |
+| `coleta_cota_diaria` | dia + origem da cota | `(data, origem)` |
+| `dim_time` | time canônico | `time_api_id` |
+| `dim_time_alias` | nome de um time numa fonte | `(fonte, alias)` |
+| `raw_api_football_fixtures` | jogo | `api_fixture_id` |
+| `raw_api_football_statistics` | jogo + time | `(api_fixture_id, time_api_id)` |
+| `raw_api_football_lineups` | jogo + time | `(api_fixture_id, time_api_id)` |
+| `raw_api_football_standings` | liga + temporada + time | `(liga_id, temporada, time_api_id)` |
+| `raw_fbref_xg` | liga + temporada + nome do time | `(liga_id, temporada, time_nome)` |
 
--- Estatísticas por jogo (API-Football)
-CREATE TABLE IF NOT EXISTS raw_api_football_statistics (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  api_fixture_id INT NOT NULL,
-  time_api_id INT NOT NULL,
-  posse_bola FLOAT,
-  finalizacoes INT,
-  finalizacoes_no_gol INT,
-  escanteios INT,
-  faltas INT,
-  cartoes_amarelos INT,
-  cartoes_vermelhos INT,
-  passes_totais INT,
-  precisao_passes FLOAT,
-  xg FLOAT,                          -- NULL se não disponível no plano free
-  coletado_em TIMESTAMPTZ DEFAULT NOW(),
-  UNIQUE(api_fixture_id, time_api_id)
-);
+Views: `vw_fbref_xg_conciliado` (xG do FBref já resolvido para `time_api_id`) e
+`vw_fbref_times_sem_mapeamento` (nomes do FBref que ainda não têm alias cadastrado).
 
--- Escalações por jogo (API-Football)
-CREATE TABLE IF NOT EXISTS raw_api_football_lineups (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  api_fixture_id INT NOT NULL,
-  time_api_id INT NOT NULL,
-  time_nome TEXT,
-  tecnico TEXT,
-  formacao TEXT,
-  titulares JSONB NOT NULL,          -- lista de {api_id, nome, posicao, numero}
-  reservas JSONB,                    -- lista de {api_id, nome, posicao, numero}
-  coletado_em TIMESTAMPTZ DEFAULT NOW(),
-  UNIQUE(api_fixture_id, time_api_id)
-);
+Índices explícitos: `idx_fixtures_liga_temporada_data` e `idx_fixtures_status`.
+Os demais caminhos de consulta já são cobertos pelos índices implícitos das
+constraints UNIQUE.
 
--- Classificação por liga/temporada (API-Football)
-CREATE TABLE IF NOT EXISTS raw_api_football_standings (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  liga_id INT NOT NULL,
-  temporada INT NOT NULL,
-  time_api_id INT NOT NULL,
-  time_nome TEXT NOT NULL,
-  posicao INT,
-  pontos INT,
-  jogos INT,
-  vitorias INT,
-  empates INT,
-  derrotas INT,
-  gols_marcados INT,
-  gols_sofridos INT,
-  saldo_gols INT,
-  coletado_em TIMESTAMPTZ DEFAULT NOW(),
-  UNIQUE(liga_id, temporada, time_api_id)
-);
+**Princípios de modelagem — não reabrir:**
 
--- Dados brutos do FBref (xG agregado por time/temporada)
-CREATE TABLE IF NOT EXISTS raw_fbref_xg (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  liga_id INT NOT NULL,              -- liga_id correspondente ao mapa FBREF_LIGA_MAP
-  temporada INT NOT NULL,
-  time_nome TEXT NOT NULL,
-  xg_total FLOAT,
-  xga_total FLOAT,
-  xg_media_por_jogo FLOAT,
-  xga_media_por_jogo FLOAT,
-  jogos INT,
-  coletado_em TIMESTAMPTZ DEFAULT NOW(),
-  UNIQUE(liga_id, temporada, time_nome)
-);
-```
+- `liga_id` é COLUNA, nunca nome de tabela. Uma tabela por liga significaria 40
+  tabelas, nome montado dinamicamente em todo query e `UNION` de 10 para qualquer
+  consulta cross-liga — tudo isso para um volume (~19k fixtures no total) que um
+  índice resolve.
+- Uma tabela por FONTE. As tabelas `raw_*` são fiéis ao que cada API devolveu, sem
+  reconciliação na ingestão. As fontes têm granularidade diferente (API-Football por
+  jogo, FBref agregado por time/temporada).
+- A ponte entre as fontes é `dim_time_alias`, resolvida em view. `raw_fbref_xg`
+  continua guardando o nome exatamente como o FBref escreve.
+- A cota diária é contabilizada por `(data, origem)`. Com chave da API-Football
+  compartilhada entre os dois desenvolvedores, todos usam `origem='compartilhada'` e
+  o contador é global. Com uma chave por dev, cada um define `COLETA_ORIGEM` no seu
+  `.env`. Sem essa coluna, um dev consumiria a cota registrada do outro.
+
 
 ### Classe SupabaseClient — funções a implementar
 
@@ -854,6 +790,20 @@ class SupabaseClient:
 
     def get_fbref_xg(self, liga_id: int, temporada: int) -> list[dict]
     # Retorna todos os registros de xG para uma liga/temporada
+
+    # Dimensao de times — ponte entre as fontes
+    def upsert_time(self, time_api_id: int, nome: str) -> None
+    # Grava em dim_time (on_conflict="time_api_id") e registra o alias
+    # fonte="api_football" numa tacada. Chamado ao gravar fixtures, onde id e
+    # nome vem juntos — nao custa requisicao extra a API.
+
+    def upsert_time_alias(self, time_api_id: int, fonte: str, alias: str) -> None
+    # on_conflict="fonte,alias"
+
+    def get_time_api_id_por_alias(self, fonte: str, alias: str) -> int | None
+    # Resolve o nome de uma fonte para o time_api_id canonico.
+    # Retorna None se o alias nao foi mapeado — o coletor deve logar aviso,
+    # nunca adivinhar por similaridade.
 ```
 
 ---
@@ -1437,6 +1387,10 @@ if __name__ == "__main__":
 ## Observações Finais para o Agente de Código
 
 - Nunca usar `print()` — usar `logging` com nível INFO
+- `liga_id` e `temporada` são colunas — nunca criar tabela por liga ou por temporada
+- A reconciliação entre fontes acontece em `dim_time_alias`, nunca dentro das tabelas `raw_*`
+- Nomes de time vindos do FBref sem alias cadastrado geram aviso no log; jamais casar
+  por similaridade — junção errada silenciosa é pior que junção ausente
 - Todo acesso ao Supabase passa exclusivamente por `SupabaseClient`
 - Todo acesso à API-Football passa exclusivamente por `ApiFootballClient`
 - Timeout de 10 segundos em todas as chamadas HTTP

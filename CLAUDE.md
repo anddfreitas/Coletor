@@ -17,12 +17,29 @@ O documento de especificação completo está em: coletor_dados_futebol.md
 Consultar esse documento para contratos de funções, schema do banco e regras de negócio.
 
 ## Estágio atual
-Estágio: 1 — Configuração e banco de dados — concluído, aguardando commit.
+Estágio: 1 — Configuração e banco de dados — concluído (schema v2), aguardando commit.
 
 ## Arquivos implementados
-- config.py — completo (constantes, .env, logging INFO)
-- database/supabase_client.py — completo (16 métodos do contrato da spec)
-- schema.sql — completo (7 tabelas), ainda NÃO executado no Supabase
+- config.py — completo (constantes, .env, logging INFO, COLETA_ORIGEM)
+- database/supabase_client.py — completo (19 métodos: 16 do contrato original + 3 da
+  dimensão de times)
+- schema.sql — completo (9 tabelas, 2 índices, 2 views), ainda NÃO executado no Supabase
+
+## Modelagem do banco (schema v2) — decidido, não reabrir
+- `liga_id` é COLUNA, nunca nome de tabela. Tabela por liga daria 40 tabelas, nome montado
+  dinamicamente em todo query e UNION de 10 para consulta cross-liga — para um volume
+  (~19k fixtures) que um índice resolve
+- Uma tabela por FONTE (`raw_api_football_*` vs `raw_fbref_*`). Camada raw fiel à origem,
+  sem reconciliação na ingestão; as fontes têm granularidade diferente
+- A ponte entre fontes é `dim_time` + `dim_time_alias`, resolvida nas views
+  `vw_fbref_xg_conciliado` e `vw_fbref_times_sem_mapeamento`. `raw_fbref_xg` continua
+  guardando o nome exatamente como o FBref escreve
+- Matching de nomes é explícito: sem alias cadastrado, o coletor loga aviso. Nunca casar
+  por similaridade — junção errada silenciosa é pior que junção ausente
+- Cota contabilizada por `(data, origem)`. Sem a coluna `origem`, com uma chave da
+  API-Football por dev, um consumiria o contador do outro e a coleta pararia aos 95
+  somados em vez de 95 para cada um
+- `schema.sql` é a fonte da verdade do DDL; a spec traz só o resumo, para não divergir
 
 ## Arquivos pendentes
 - collector/api_football.py — não iniciado (Estágio 2)
@@ -96,6 +113,8 @@ Pontos abertos identificados na leitura da spec — resolver no estágio indicad
    Atenção: esse arquivo fica FORA do repositório, no home do usuário — com dois
    desenvolvedores, ou versíona-se um league_dict.json no repo apontado por
    SOCCERDATA_DIR, ou cada um configura o seu na mão. Decidir no Estágio 2.
+   Obs.: isso é o mapeamento de LIGA. O mapeamento de NOME DE TIME entre FBref e
+   API-Football já tem lugar definido: a tabela dim_time_alias (schema v2).
 
 4. [Estágio 2] xGA — caminho encontrado, falta validar com rede.
    A assinatura real é read_team_season_stats(stat_type="standard",
