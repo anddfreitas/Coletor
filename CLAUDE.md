@@ -17,11 +17,23 @@ O documento de especificação completo está em: coletor_dados_futebol.md
 Consultar esse documento para contratos de funções, schema do banco e regras de negócio.
 
 ## Estágio atual
-Estágio: 0 — Estrutura inicial criada, aguardando commit e início da implementação.
+Estágio: 1 — Configuração e banco de dados — concluído, aguardando commit.
 
 ## Arquivos implementados
-Nenhum ainda — estrutura vazia criada no Estágio 0.
-Exceção: schema.sql está completo (7 tabelas) e pronto para execução no Supabase.
+- config.py — completo (constantes, .env, logging INFO)
+- database/supabase_client.py — completo (16 métodos do contrato da spec)
+- schema.sql — completo (7 tabelas), ainda NÃO executado no Supabase
+
+## Arquivos pendentes
+- collector/api_football.py — não iniciado (Estágio 2)
+- collector/fbref.py — não iniciado (Estágio 2)
+- core/checkpoint.py — não iniciado (Estágio 3)
+- core/orchestrator.py — não iniciado (Estágio 3)
+- ui/widgets/log_panel.py — não iniciado (Estágio 4)
+- ui/widgets/stats_panel.py — não iniciado (Estágio 4)
+- ui/worker.py — não iniciado (Estágio 4)
+- ui/app.py — não iniciado (Estágio 4)
+- main.py — placeholder; implementação completa no Estágio 5
 
 ## Ambiente local
 venv/ criado com Python 3.14.6 e requirements.txt instalado (tudo em wheel).
@@ -30,10 +42,23 @@ python-dotenv 1.0.1 importam; QApplication instancia (testada offscreen).
 Interpretador: venv/Scripts/python.exe
 
 ## Próximo passo
-Após o commit do Estágio 0 e criação da branch feature/implementacao:
-Iniciar Estágio 1 — implementar config.py e database/supabase_client.py
+Iniciar Estágio 2 — implementar collector/api_football.py e collector/fbref.py.
+Antes do fbref.py, resolver as pendências 3 a 6 (ligas brasileiras, xGA, temporada, browser).
 
 ## Decisões tomadas
+- [Estágio 1] config.py define API_FOOTBALL_TIMEOUT = 10 como constante nomeada. A spec
+  exige "timeout de 10s em todas as chamadas HTTP" mas não listava a constante; ficou em
+  config.py em vez de literal espalhado pelo api_football.py
+- [Estágio 1] SupabaseClient.__init__(url=None, key=None) cai para os valores do config e
+  levanta RuntimeError citando o .env se faltarem. A spec não definia o construtor
+- [Estágio 1] A camada de banco NÃO engole exceções (ao contrário do ApiFootballClient, que
+  a spec manda nunca levantar). Falha de banco é erro de programação ou de schema e deve
+  aparecer; quem precisa continuar apesar dela é o orchestrator
+- [Estágio 1] upsert_fbref_xg faz um SELECT de existência antes do upsert. É a única tabela
+  que resolve conflito por UPDATE, e sem a consulta prévia não dá para honrar o contrato
+  "retorna True se inseriu novo" — o upsert com merge devolve a linha nos dois casos
+- [Estágio 1] incrementar_cota faz leitura-depois-escrita, sem atomicidade. Dois devs
+  coletando ao mesmo tempo podem perder incrementos; a reserva de 95/100 absorve o desvio
 - Ambiente local roda Python 3.14.6 (único instalado); pins de pandas e soccerdata
   ajustados para versões com wheel cp314 em vez de instalar um Python 3.11/3.12
 - Raiz do projeto é a pasta v1/ (não uma subpasta coletor/) — spec atualizada de acordo
